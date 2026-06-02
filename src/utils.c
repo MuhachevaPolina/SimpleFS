@@ -52,14 +52,40 @@ int simplefs_validate_superblock(const struct simplefs_superblock *sb,
 
 int simplefs_read_super(struct super_block *sb, struct simplefs_superblock *out)
 {
+  struct simplefs_superblock tmp;
   struct buffer_head *bh;
+  sector_t total_sectors = bdev_nr_sectors(sb->s_bdev);
+  int ret;
 
   bh = sb_bread(sb, 0);
+  if (bh)
+  {
+    memcpy(&tmp, bh->b_data, sizeof(tmp));
+    brelse(bh);
+
+    ret = simplefs_validate_superblock(&tmp, total_sectors);
+    if (!ret)
+    {
+      memcpy(out, &tmp, sizeof(*out));
+      return 0;
+    }
+  }
+
+  if (sb2_offset <= 0 || sb2_offset >= total_sectors)
+    return -EUCLEAN;
+
+  bh = sb_bread(sb, sb2_offset);
   if (!bh)
     return -EIO;
 
-  memcpy(out, bh->b_data, sizeof(*out));
+  memcpy(&tmp, bh->b_data, sizeof(tmp));
   brelse(bh);
+
+  ret = simplefs_validate_superblock(&tmp, total_sectors);
+  if (ret)
+    return ret;
+
+  memcpy(out, &tmp, sizeof(*out));
   return 0;
 }
 

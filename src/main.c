@@ -1,5 +1,19 @@
 #include "simplefs.h"
 
+static int simplefs_repair_superblock(struct block_device *bdev,
+                                      sector_t sector,
+                                      const void *src)
+{
+  int ret;
+
+  ret = simplefs_write_sector(bdev, sector, src);
+  if (ret)
+    pr_warn("simplefs: failed to repair superblock at sector %llu\n",
+            (unsigned long long)sector);
+
+  return ret;
+}
+
 static int simplefs_check_or_format(struct block_device *bdev)
 {
   struct simplefs_superblock *sb1;
@@ -37,29 +51,31 @@ static int simplefs_check_or_format(struct block_device *bdev)
       ret2 = simplefs_validate_superblock(sb2, total_sectors);
   }
 
+  if (!ret1 && !ret2)
+  {
+    pr_info("simplefs: both superblock copies are valid\n");
+    simplefs_print_superblock(sb1);
+    goto out;
+  }
+
   if (!ret1)
   {
-    pr_info("simplefs: first superblock is valid\n");
+    pr_warn("simplefs: second superblock copy is invalid, repairing it\n");
     simplefs_print_superblock(sb1);
-
-    if (ret2)
-      pr_warn("simplefs: second superblock copy is invalid\n");
-    else
-      pr_info("simplefs: second superblock copy is valid\n");
-
+    ret = simplefs_repair_superblock(bdev, sb2_offset, buf1);
     goto out;
   }
 
   if (!ret2)
   {
-    pr_err("simplefs: first superblock is invalid, second copy is valid\n");
-    pr_err("simplefs: automatic superblock repair is not implemented\n");
-    ret = -EUCLEAN;
+    pr_warn("simplefs: first superblock is invalid, using second copy and repairing first\n");
+    simplefs_print_superblock(sb2);
+    ret = simplefs_repair_superblock(bdev, 0, buf2);
     goto out;
   }
 
-  pr_info("simplefs: valid superblock was not found, formatting device\n");
-  ret = simplefs_format_disk(bdev);
+  pr_err("simplefs: both superblock copies are invalid\n");
+  ret = -EUCLEAN;
 
 out:
   kfree(buf1);
